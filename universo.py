@@ -10,6 +10,7 @@ El resultado se guarda en data/universo.csv. La tarea diaria de GitHub (actualiz
 from __future__ import annotations
 
 import io
+import os
 import time
 
 import numpy as np
@@ -124,6 +125,13 @@ def construir_universo(progreso=None, pausa: float = 0.25, anterior: str | None 
                 sp = pd.DataFrame({"Empresa": prev["Empresa"], "Sector GICS": ""}, index=prev.index)
             except Exception:
                 pass
+    # Universo anterior: si Yahoo no responde por una empresa, se conserva su última ficha en lugar de perderla.
+    previo = pd.DataFrame()
+    if anterior:
+        try:
+            previo = pd.read_csv(anterior, index_col="Ticker")
+        except Exception:
+            previo = pd.DataFrame()
     tickers = [(t, "EEUU") for t in sp.index] + [(t, "Taiwan") for t in TAIWAN] + [(t, "Corea") for t in COREA]
     moneda = {"EEUU": "USD", "Taiwan": "TWD", "Corea": "KRW"}
     filas = {}
@@ -132,6 +140,8 @@ def construir_universo(progreso=None, pausa: float = 0.25, anterior: str | None 
             progreso(i, len(tickers), t)
         info = ficha_yahoo(t)
         if info is None:
+            if t in previo.index:
+                filas[t] = {c: previo.loc[t, c] for c in COLUMNAS if c in previo.columns}
             continue
         de = info.get("debtToEquity")
         sector = SECTOR_ES.get(info.get("sector"), None)
@@ -154,6 +164,14 @@ def construir_universo(progreso=None, pausa: float = 0.25, anterior: str | None 
             "Riesgo ASG (Sustainalytics)": info.get("_riesgo_asg"),
         }
         time.sleep(pausa)
+    # Las empresas del portafolio oficial nunca deben salir del universo por una falla de descarga.
+    try:
+        oficial = pd.read_csv(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "portafolio_oficial.csv"))
+        for t in oficial["Ticker"].astype(str):
+            if t not in filas and t in previo.index:
+                filas[t] = {c: previo.loc[t, c] for c in COLUMNAS if c in previo.columns}
+    except Exception:
+        pass
     u = pd.DataFrame.from_dict(filas, orient="index")
     u.index.name = "Ticker"
     for c in COLUMNAS[5:]:
